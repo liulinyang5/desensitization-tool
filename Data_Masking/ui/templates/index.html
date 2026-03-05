@@ -6,28 +6,24 @@
     <title>数据脱敏工具</title>
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css">
     <style>
-        body {
-            padding-top: 2rem;
-            padding-bottom: 2rem;
-        }
+        body { padding-top: 2rem; padding-bottom: 2rem; }
         .form-section {
-            margin-bottom: 2rem;
-            padding: 1.5rem;
-            border-radius: 0.5rem;
-            background-color: #f8f9fa;
+            margin-bottom: 2rem; padding: 1.5rem;
+            border-radius: 0.5rem; background-color: #f8f9fa;
         }
-        .strategy-options {
-            display: none;
+        .entity-checkbox-group {
+            display: flex; flex-wrap: wrap; gap: 0.8rem;
         }
-        .strategy-options.active {
-            display: block;
+        .entity-checkbox-group .form-check {
+            min-width: 160px;
         }
+        .nav-tabs .nav-link.active { font-weight: 600; }
     </style>
 </head>
 <body>
     <div class="container">
-        <header class="mb-5 text-center">
-            <h1>法律文档脱敏工具</h1>
+        <header class="mb-4 text-center">
+            <h1>文档脱敏工具</h1>
             <p class="lead">安全处理敏感数据，保护隐私信息</p>
         </header>
 
@@ -43,67 +39,110 @@
             {% endif %}
         {% endwith %}
 
-        <div class="row">
-            <div class="col-md-12">
-                <form action="{{ url_for('upload_file') }}" method="post" enctype="multipart/form-data" class="needs-validation" novalidate>
-                    <!-- 文件上传部分 -->
+        <!-- 实体类别选择（所有标签页共用） -->
+        <div class="form-section">
+            <h3>选择需要脱敏的实体类别</h3>
+            <div class="entity-checkbox-group" id="entityCheckboxes">
+                {% for et in entity_types %}
+                <div class="form-check">
+                    <input class="form-check-input entity-type-cb" type="checkbox"
+                           value="{{ et.key }}" id="et_{{ et.key }}"
+                           {% if et.default %}checked{% endif %}>
+                    <label class="form-check-label" for="et_{{ et.key }}">{{ et.label }} ({{ et.key }})</label>
+                </div>
+                {% endfor %}
+            </div>
+            <div class="mt-2">
+                <button type="button" class="btn btn-sm btn-outline-secondary" onclick="toggleAll(true)">全选</button>
+                <button type="button" class="btn btn-sm btn-outline-secondary" onclick="toggleAll(false)">全不选</button>
+            </div>
+        </div>
+
+        <!-- 标签页切换 -->
+        <ul class="nav nav-tabs mb-3" role="tablist">
+            <li class="nav-item">
+                <button class="nav-link active" data-bs-toggle="tab" data-bs-target="#tab-file" type="button">单文件上传</button>
+            </li>
+            <li class="nav-item">
+                <button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-text" type="button">直接输入文本</button>
+            </li>
+            <li class="nav-item">
+                <button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-batch" type="button">批量文件/文件夹</button>
+            </li>
+            <li class="nav-item">
+                <button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-unmask-batch" type="button">批量还原</button>
+            </li>
+        </ul>
+
+        <div class="tab-content">
+            <!-- 单文件上传 -->
+            <div class="tab-pane fade show active" id="tab-file">
+                <form action="{{ url_for('upload_file') }}" method="post" enctype="multipart/form-data" id="form-file">
                     <div class="form-section">
                         <h3>上传文档</h3>
                         <div class="mb-3">
                             <label for="file" class="form-label">选择文档文件</label>
-                            <input type="file" class="form-control" id="file" name="file" required>
-                            <div class="form-text">支持的文件格式: PDF, DOC, DOCX, TXT, MD</div>
+                            <input type="file" class="form-control" id="file" name="file" accept=".md,.txt" required>
+                            <div class="form-text">支持的文件格式: MD, TXT</div>
                         </div>
                     </div>
-
-                    <!-- 脱敏策略配置部分 -->
-                    <div class="form-section">
-                        <h3>脱敏策略配置</h3>
-                        <div class="mb-3">
-                            <label for="default_strategy" class="form-label">默认脱敏策略</label>
-                            <select class="form-select" id="default_strategy" name="default_strategy">
-                                {% for strategy_type in strategy_types %}
-                                    <option value="{{ strategy_type }}">{{ strategy_type }}</option>
-                                {% endfor %}
-                            </select>
-                        </div>
-
-                        <!-- TypeBasedStrategy 配置 -->
-                        <div id="typeBased" class="strategy-options active">
-                            <h4>实体类型替换模板</h4>
-                            <div class="row">
-                                {% for entity_type in entity_types %}
-                                    <div class="col-md-4 mb-3">
-                                        <label for="template_{{ entity_type }}" class="form-label">{{ entity_type }}</label>
-                                        <input type="text" class="form-control" id="template_{{ entity_type }}" name="template_{{ entity_type }}" value="{% if entity_type == 'PER' %}某人{% elif entity_type == 'ORG' %}某机构{% elif entity_type == 'LOC' %}某地点{% elif entity_type == 'GPE' %}某地区{% elif entity_type == 'PHONE' %}电话号码{% elif entity_type == 'ID' %}身份证号{% elif entity_type == 'BANK' %}银行卡号{% elif entity_type == 'EMAIL' %}电子邮箱{% elif entity_type == 'IP' %}IP地址{% elif entity_type == 'DATE' %}某日期{% elif entity_type == 'TIME' %}某时间{% elif entity_type == 'MONEY' %}某金额{% else %}***{% endif %}">
-                                    </div>
-                                {% endfor %}
-                            </div>
-                        </div>
-
-                        <!-- ReplacementStrategy 配置 -->
-                        <div id="replacement" class="strategy-options">
-                            <div class="mb-3">
-                                <label for="replacement_text" class="form-label">替换文本</label>
-                                <input type="text" class="form-control" id="replacement_text" name="replacement_text" value="***">
-                            </div>
-                        </div>
-
-                        <!-- HashStrategy 配置 -->
-                        <div id="hash" class="strategy-options">
-                            <div class="mb-3">
-                                <label for="salt" class="form-label">盐值</label>
-                                <input type="text" class="form-control" id="salt" name="salt" placeholder="可选，用于增强哈希安全性">
-                            </div>
-                            <div class="mb-3">
-                                <label for="hash_length" class="form-label">哈希长度</label>
-                                <input type="number" class="form-control" id="hash_length" name="hash_length" value="8" min="1" max="32">
-                            </div>
-                        </div>
-                    </div>
-
                     <div class="d-grid gap-2">
                         <button type="submit" class="btn btn-primary btn-lg">开始脱敏</button>
+                    </div>
+                </form>
+            </div>
+
+            <!-- 直接输入文本 -->
+            <div class="tab-pane fade" id="tab-text">
+                <form action="{{ url_for('upload_file') }}" method="post" id="form-text">
+                    <div class="form-section">
+                        <h3>直接输入 Markdown / 文本</h3>
+                        <div class="mb-3">
+                            <textarea class="form-control" name="direct_text" rows="10"
+                                      placeholder="在此粘贴需要脱敏的文本内容..."></textarea>
+                        </div>
+                    </div>
+                    <div class="d-grid gap-2">
+                        <button type="submit" class="btn btn-primary btn-lg">开始脱敏</button>
+                    </div>
+                </form>
+            </div>
+
+            <!-- 批量文件/文件夹 -->
+            <div class="tab-pane fade" id="tab-batch">
+                <form action="{{ url_for('upload_batch') }}" method="post" enctype="multipart/form-data" id="form-batch">
+                    <div class="form-section">
+                        <h3>批量上传文件</h3>
+                        <div class="mb-3">
+                            <label class="form-label">选择多个文件</label>
+                            <input type="file" class="form-control mb-2" name="files" accept=".md,.txt" multiple>
+                            <div class="form-text">支持的文件格式: MD, TXT（可多选）</div>
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label">或选择文件夹</label>
+                            <input type="file" class="form-control" name="files" webkitdirectory multiple>
+                            <div class="form-text">选择整个文件夹，自动处理其中的 MD/TXT 文件</div>
+                        </div>
+                    </div>
+                    <div class="d-grid gap-2">
+                        <button type="submit" class="btn btn-primary btn-lg">批量脱敏</button>
+                    </div>
+                </form>
+            </div>
+
+            <!-- 批量还原 -->
+            <div class="tab-pane fade" id="tab-unmask-batch">
+                <form action="{{ url_for('unmask_batch') }}" method="post" enctype="multipart/form-data" id="form-unmask-batch">
+                    <div class="form-section">
+                        <h3>批量还原脱敏文件</h3>
+                        <div class="mb-3">
+                            <label class="form-label">选择脱敏后的文件（可多选）</label>
+                            <input type="file" class="form-control" name="files" accept=".md,.txt" multiple>
+                            <div class="form-text">上传之前脱敏后的 MD/TXT 文件，批量还原为原始内容</div>
+                        </div>
+                    </div>
+                    <div class="d-grid gap-2">
+                        <button type="submit" class="btn btn-success btn-lg">批量还原</button>
                     </div>
                 </form>
             </div>
@@ -112,37 +151,25 @@
 
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
     <script>
-        // 切换脱敏策略选项
-        document.getElementById('default_strategy').addEventListener('change', function() {
-            // 隐藏所有策略选项
-            document.querySelectorAll('.strategy-options').forEach(function(el) {
-                el.classList.remove('active');
-            });
-            
-            // 显示选中的策略选项
-            if (this.value === 'TypeBasedStrategy') {
-                document.getElementById('typeBased').classList.add('active');
-            } else if (this.value === 'ReplacementStrategy') {
-                document.getElementById('replacement').classList.add('active');
-            } else if (this.value === 'HashStrategy') {
-                document.getElementById('hash').classList.add('active');
-            }
-        });
+        function toggleAll(checked) {
+            document.querySelectorAll('.entity-type-cb').forEach(cb => cb.checked = checked);
+        }
 
-        // 表单验证
-        (function() {
-            'use strict';
-            var forms = document.querySelectorAll('.needs-validation');
-            Array.prototype.slice.call(forms).forEach(function(form) {
-                form.addEventListener('submit', function(event) {
-                    if (!form.checkValidity()) {
-                        event.preventDefault();
-                        event.stopPropagation();
-                    }
-                    form.classList.add('was-validated');
-                }, false);
+        // 提交表单前，将勾选的实体类别以 hidden input 注入到对应 form 中
+        document.querySelectorAll('form').forEach(form => {
+            form.addEventListener('submit', function() {
+                // 清理之前注入的
+                this.querySelectorAll('input[name="entity_types"]').forEach(el => el.remove());
+                // 注入当前勾选项
+                document.querySelectorAll('.entity-type-cb:checked').forEach(cb => {
+                    const input = document.createElement('input');
+                    input.type = 'hidden';
+                    input.name = 'entity_types';
+                    input.value = cb.value;
+                    form.appendChild(input);
+                });
             });
-        })();
+        });
     </script>
 </body>
 </html>

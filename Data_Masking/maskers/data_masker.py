@@ -27,6 +27,19 @@ class DataMasker:
         self.default_strategy = ContextAwareStrategy()
         # 类型策略映射
         self.type_strategies: Dict[str, MaskingStrategy] = {}
+        # 启用的实体类型（None 表示全部启用）
+        self.enabled_entity_types: Optional[List[str]] = None
+        # NER 实体类型到正则类别的映射
+        self._ner_type_to_regex = {
+            "PHONE": "PHONE",
+            "ID_CARD": "ID",
+            "BANK_CARD": "BANK",
+            "EMAIL": "EMAIL",
+            "IP": "IP",
+            "DATE": "DATE",
+            "TIME": "TIME",
+            "MONEY": "MONEY",
+        }
         # 正则表达式模式
         self.regex_patterns = {
             "PHONE": r'(?<!\d)(?:(?:1[3-9]\d{9})|(?:0\d{2,3}-?\d{7,8}))(?!\d)',  # 手机号和座机号
@@ -102,6 +115,10 @@ class DataMasker:
         """获取当前默认脱敏策略"""
         return self.default_strategy
     
+    def set_enabled_entity_types(self, entity_types: Optional[List[str]]):
+        """设置需要脱敏的实体类型列表，None 表示全部启用"""
+        self.enabled_entity_types = entity_types
+
     def add_regex_pattern(self, entity_type: str, pattern: str):
         """添加正则表达式模式"""
         self.regex_patterns[entity_type] = pattern
@@ -135,17 +152,28 @@ class DataMasker:
     def _find_regex_entities(self, text: str) -> List[Dict[str, Any]]:
         """使用正则表达式查找额外的实体"""
         entities = []
-        
+
         for entity_type, pattern in self.regex_patterns.items():
+            # 如果设置了 enabled_entity_types，根据映射检查该正则类别是否启用
+            if self.enabled_entity_types is not None:
+                # 找到对应的用户类别名称
+                matched_user_type = None
+                for user_type, regex_type in self._ner_type_to_regex.items():
+                    if regex_type == entity_type:
+                        matched_user_type = user_type
+                        break
+                if matched_user_type and matched_user_type not in self.enabled_entity_types:
+                    continue
+
             for match in re.finditer(pattern, text):
                 entities.append({
                     "type": entity_type,
                     "start": match.start(),
                     "end": match.end(),
                     "span": match.group(),
-                    "prob": 1.0  # 正则匹配的确定性为1
+                    "prob": 1.0
                 })
-        
+
         return entities
     
     def mask_text(self, text: str, save_mapping: bool = True, num_workers: int = 4, enable_parallel: bool = False) -> str:
@@ -163,10 +191,14 @@ class DataMasker:
         # 使用NER模型识别实体，根据设置决定是否启用并行处理
         ner_result = recognize_entities(text, save_to_file=False, num_workers=num_workers if enable_parallel else 1)
         entities = ner_result.get("output", [])
-        
-        # 使用正则表达式查找额外的实体
+
+        # 根据 enabled_entity_types 过滤 NER 实体
+        if self.enabled_entity_types is not None:
+            entities = [e for e in entities if e.get("type") in self.enabled_entity_types]
+
+        # 使用正则表达式查找额外的实体（内部已根据 enabled_entity_types 过滤）
         regex_entities = self._find_regex_entities(text)
-        
+
         # 合并实体列表
         all_entities = entities + regex_entities
         
@@ -224,11 +256,7 @@ class DataMasker:
         # 保存映射表
         if save_mapping:
             self._save_mapping()
-        
-        # 保存映射表
-        if save_mapping:
-            self._save_mapping()
-        
+
         return masked_text
     
     def get_masked_entities(self, masked_text: str) -> Dict[str, Tuple[str, str]]:

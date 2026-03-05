@@ -5,7 +5,7 @@ PYTHON_RECOMMENDED_VERSION="3.10"
 PYTHON_DOWNLOAD_URL="https://www.python.org/downloads/"
 VENV_DIR="venv"
 REQUIREMENTS="requirements.txt"
-APP_ENTRY="Data_Masking/ui/gui_app.py"
+APP_ENTRY="Data_Masking/ui/app.py"
 # ================================================
 
 # 检测Python是否存在
@@ -19,7 +19,7 @@ if ! command -v python3 &> /dev/null; then
     exit 1
 fi
 
-# 显示当前Python版本（仅信息）
+# 显示当前Python版本
 python3 --version
 echo ""
 
@@ -49,29 +49,27 @@ echo "正在检查依赖项..."
 if [ ! -f "${REQUIREMENTS}" ]; then
     cat > "${REQUIREMENTS}" << EOF
 modelscope
+addict
+oss2
+"setuptools<75"
 numpy
 packaging
-addict
-datasets==2.16.1
+"datasets>=3.0,<4.0"
 torch
 Pillow
-simplejson
-sortedcontainers
-PyQt5
-pyinstaller
+flask
+werkzeug
+tqdm
 
---extra-index-url=https://wheels.myhloli.com
 -i https://mirrors.aliyun.com/pypi/simple
-magic-pdf[full]
 EOF
 fi
 
 # 检查是否需要安装依赖
 MISSING_DEPS=0
 while IFS= read -r line || [[ -n "$line" ]]; do
-    # 跳过空行和以-开头的行（如-i和--extra-index-url）
+    # 跳过空行和以-开头的行
     if [[ -n "$line" && ! "$line" =~ ^- ]]; then
-        # 提取包名（去除版本号）
         package=$(echo "$line" | cut -d'[' -f1 | cut -d'=' -f1 | xargs)
         if [[ -n "$package" ]]; then
             if ! pip show "$package" &> /dev/null; then

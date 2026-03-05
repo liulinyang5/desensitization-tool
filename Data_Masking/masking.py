@@ -56,35 +56,6 @@ def unmask_text(masked_text):
     masker = DataMasker()
     return masker.unmask_text(masked_text)
 
-def mask_document(content_list, strategy=None, save_mapping=True):
-    """便捷函数：对文档内容列表进行脱敏处理
-    
-    参数:
-        content_list (List[Dict[str, Any]]): 文档内容列表
-        strategy (MaskingStrategy, optional): 使用的脱敏策略，默认为None，使用DataMasker默认策略
-        save_mapping (bool): 是否保存映射表，默认为True
-    
-    返回:
-        List[Dict[str, Any]]: 脱敏后的文档内容列表
-    """
-    masker = DataMasker()
-    if strategy:
-        masker.set_default_strategy(strategy)
-    doc_masker = DocumentMasker(masker)
-    return doc_masker.mask_document(content_list, save_mapping=save_mapping)
-
-def unmask_document(masked_content_list):
-    """便捷函数：恢复脱敏后的文档内容列表
-    
-    参数:
-        masked_content_list (List[Dict[str, Any]]): 脱敏后的文档内容列表
-    
-    返回:
-        List[Dict[str, Any]]: 恢复后的文档内容列表
-    """
-    doc_masker = DocumentMasker()
-    return doc_masker.unmask_document(masked_content_list)
-
 def mask_markdown(markdown_content, strategy=None, save_mapping=True):
     """便捷函数：对Markdown文本进行脱敏处理
     

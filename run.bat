@@ -2,7 +2,7 @@
 setlocal enabledelayedexpansion
 
 echo ===================================================
-echo Document AI Desensitization Tool Installation Script
+echo Document Desensitization Tool (Markdown-Only)
 echo ===================================================
 
 :: Check if Python is installed
@@ -46,33 +46,33 @@ echo Virtual environment activated
 :: Check if dependencies are installed
 set "need_install=0"
 python -c "import modelscope" 2>nul || set "need_install=1"
+python -c "import addict" 2>nul || set "need_install=1"
+python -c "import oss2" 2>nul || set "need_install=1"
 python -c "import numpy" 2>nul || set "need_install=1"
 python -c "import packaging" 2>nul || set "need_install=1"
-python -c "import addict" 2>nul || set "need_install=1"
 python -c "import datasets" 2>nul || set "need_install=1"
 python -c "import torch" 2>nul || set "need_install=1"
 python -c "import PIL" 2>nul || set "need_install=1"
-python -c "import simplejson" 2>nul || set "need_install=1"
-python -c "import sortedcontainers" 2>nul || set "need_install=1"
-python -c "import PyQt5" 2>nul || set "need_install=1"
-python -c "import magic_pdf" 2>nul || set "need_install=1"
+python -c "import flask" 2>nul || set "need_install=1"
+python -c "import werkzeug" 2>nul || set "need_install=1"
+python -c "import tqdm" 2>nul || set "need_install=1"
 
 if "%need_install%"=="1" (
     echo Installing dependencies...
-    
+
     :: Try using Aliyun mirror
-    echo Trying to install regular dependencies using Aliyun mirror...
+    echo Trying to install dependencies using Aliyun mirror...
     pip install -U pip -i https://mirrors.aliyun.com/pypi/simple/
-    pip install modelscope numpy packaging addict "datasets==2.16.1" torch Pillow simplejson sortedcontainers PyQt5 -i https://mirrors.aliyun.com/pypi/simple/
-    
+    pip install modelscope addict oss2 "setuptools<75" numpy packaging "datasets>=3.0,<4.0" torch Pillow flask werkzeug tqdm -i https://mirrors.aliyun.com/pypi/simple/
+
     if %errorlevel% neq 0 (
         echo Aliyun mirror installation failed, trying Tsinghua mirror...
-        pip install modelscope numpy packaging addict "datasets==2.16.1" torch Pillow simplejson sortedcontainers PyQt5 -i https://pypi.tuna.tsinghua.edu.cn/simple/
-        
+        pip install modelscope addict oss2 "setuptools<75" numpy packaging "datasets>=3.0,<4.0" torch Pillow flask werkzeug tqdm -i https://pypi.tuna.tsinghua.edu.cn/simple/
+
         if %errorlevel% neq 0 (
             echo Tsinghua mirror installation failed, trying default source...
-            pip install modelscope numpy packaging addict "datasets==2.16.1" torch Pillow simplejson sortedcontainers PyQt5
-            
+            pip install modelscope addict oss2 "setuptools<75" numpy packaging "datasets>=3.0,<4.0" torch Pillow flask werkzeug tqdm
+
             if %errorlevel% neq 0 (
                 echo Failed to install dependencies. Please check your network connection
                 pause
@@ -80,23 +80,7 @@ if "%need_install%"=="1" (
             )
         )
     )
-    
-    :: Install special dependency magic-pdf
-    echo Installing special dependency magic-pdf...
-    pip install -U "magic-pdf[full]" --extra-index-url https://wheels.myhloli.com -i https://mirrors.aliyun.com/pypi/simple
-    
-    if %errorlevel% neq 0 (
-        echo Trying alternative method to install magic-pdf...
-        pip install -U "magic-pdf[full]" --extra-index-url https://wheels.myhloli.com -i https://pypi.tuna.tsinghua.edu.cn/simple/
-        
-        if %errorlevel% neq 0 (
-            echo Failed to install magic-pdf. Please install manually
-            echo Recommended command: pip install -U "magic-pdf[full]" --extra-index-url https://wheels.myhloli.com
-            pause
-            exit /b 1
-        )
-    )
-    
+
     echo Dependencies installation completed
 ) else (
     echo All dependencies are already installed
@@ -104,7 +88,7 @@ if "%need_install%"=="1" (
 
 :: Launch the application
 echo Launching application...
-python Data_Masking/ui/gui_app.py
+python Data_Masking/ui/app.py
 
 :: If application exits abnormally, keep the window open
 if %errorlevel% neq 0 (
