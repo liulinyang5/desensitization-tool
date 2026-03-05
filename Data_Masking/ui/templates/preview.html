@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>实体预览 - 数据脱敏工具</title>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css">
+    <style>
+        body { padding-top: 2rem; padding-bottom: 2rem; }
+        .result-section {
+            margin-bottom: 2rem; padding: 1.5rem;
+            border-radius: 0.5rem; background-color: #f8f9fa;
+        }
+        .entity-badge {
+            display: inline-block; margin: 0.2rem; padding: 0.3rem 0.6rem;
+            border-radius: 0.25rem; font-size: 0.875rem; font-weight: 600;
+        }
+        .entity-PER { background-color: #ffcccb; }
+        .entity-ORG { background-color: #c2f0c2; }
+        .entity-LOC, .entity-GPE { background-color: #c2e0ff; }
+        .entity-PHONE { background-color: #ffffcc; }
+        .entity-ID { background-color: #e6ccff; }
+        .entity-BANK { background-color: #ffd8b1; }
+        .entity-EMAIL { background-color: #d9d9d9; }
+        .entity-IP { background-color: #b1e8ff; }
+        .entity-DATE, .entity-TIME { background-color: #c2f0f0; }
+        .entity-MONEY { background-color: #ffc2e0; }
+        .entity-DEFAULT { background-color: #e6e6e6; }
+        mark.entity-highlight {
+            padding: 0.1rem 0.2rem; border-radius: 3px; cursor: pointer;
+        }
+        mark.entity-highlight.deselected {
+            background-color: #d9d9d9 !important; color: #888;
+        }
+        pre {
+            white-space: pre-wrap; word-wrap: break-word;
+            background-color: #f5f5f5; padding: 1rem;
+            border-radius: 0.5rem; max-height: 600px; overflow-y: auto;
+        }
+        .entity-table { max-height: 600px; overflow-y: auto; }
+    </style>
+</head>
+<body>
+    <div class="container-fluid px-4">
+        <header class="mb-4 text-center">
+            <h1>实体预览</h1>
+            <p class="lead">检测到以下实体，请勾选需要脱敏的实体，然后执行脱敏</p>
+        </header>
+
+        {% with messages = get_flashed_messages() %}
+            {% if messages %}
+                <div class="alert alert-info">
+                    <ul class="mb-0">
+                        {% for message in messages %}
+                            <li>{{ message }}</li>
+                        {% endfor %}
+                    </ul>
+                </div>
+            {% endif %}
+        {% endwith %}
+
+        <form action="{{ url_for('mask_selected') }}" method="post" id="mask-form">
+            <div class="row">
+                <!-- 左侧：文档内容 -->
+                <div class="col-md-8">
+                    <div class="result-section">
+                        <h3>文档内容 <small class="text-muted">({{ filename }})</small></h3>
+                        <pre id="content-preview">{{ content }}</pre>
+                    </div>
+                </div>
+
+                <!-- 右侧：实体列表 -->
+                <div class="col-md-4">
+                    <div class="result-section">
+                        <div class="d-flex justify-content-between align-items-center mb-2">
+                            <h3 class="mb-0">检测到的实体</h3>
+                            <span class="badge bg-secondary">{{ entities|length }} 个</span>
+                        </div>
+                        <div class="mb-2">
+                            <button type="button" class="btn btn-sm btn-outline-secondary" onclick="toggleAllEntities(true)">全选</button>
+                            <button type="button" class="btn btn-sm btn-outline-secondary" onclick="toggleAllEntities(false)">全不选</button>
+                            <!-- 按类型筛选 -->
+                            <div class="dropdown d-inline-block">
+                                <button class="btn btn-sm btn-outline-secondary dropdown-toggle" type="button" data-bs-toggle="dropdown">按类型</button>
+                                <ul class="dropdown-menu">
+                                    {% set seen_types = [] %}
+                                    {% for e in entities %}
+                                        {% if e.type not in seen_types %}
+                                            {% if seen_types.append(e.type) %}{% endif %}
+                                            <li><a class="dropdown-item" href="#" onclick="toggleByType('{{ e.type }}'); return false;">{{ e.type }}</a></li>
+                                        {% endif %}
+                                    {% endfor %}
+                                </ul>
+                            </div>
+                        </div>
+
+                        <div class="entity-table">
+                            {% if entities %}
+                            <table class="table table-sm table-hover">
+                                <thead>
+                                    <tr>
+                                        <th style="width:30px;"></th>
+                                        <th>实体文本</th>
+                                        <th>类型</th>
+                                        <th>次数</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {% for e in entities %}
+                                    <tr>
+                                        <td>
+                                            <input class="form-check-input entity-cb"
+                                                   type="checkbox" name="selected_entities"
+                                                   value="{{ e.span }}||{{ e.type }}"
+                                                   data-span="{{ e.span }}" data-type="{{ e.type }}"
+                                                   checked
+                                                   onchange="onEntityToggle(this)">
+                                        </td>
+                                        <td>{{ e.span }}</td>
+                                        <td><span class="entity-badge entity-{{ e.type }}">{{ e.type }}</span></td>
+                                        <td>{{ e.count }}</td>
+                                    </tr>
+                                    {% endfor %}
+                                </tbody>
+                            </table>
+                            {% else %}
+                            <div class="alert alert-info">未检测到实体</div>
+                            {% endif %}
+                        </div>
+                    </div>
+
+                    <div class="d-grid gap-2">
+                        <button type="submit" class="btn btn-primary btn-lg">执行脱敏</button>
+                        <a href="{{ url_for('index') }}" class="btn btn-outline-secondary">返回首页</a>
+                    </div>
+                </div>
+            </div>
+        </form>
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+    <script>
+        // 颜色映射
+        const TYPE_COLORS = {
+            'PER': '#ffcccb', 'ORG': '#c2f0c2', 'LOC': '#c2e0ff', 'GPE': '#c2e0ff',
+            'PHONE': '#ffffcc', 'ID': '#e6ccff', 'BANK': '#ffd8b1', 'EMAIL': '#d9d9d9',
+            'IP': '#b1e8ff', 'DATE': '#c2f0f0', 'TIME': '#c2f0f0', 'MONEY': '#ffc2e0'
+        };
+
+        // 构建实体数据
+        const entities = [];
+        document.querySelectorAll('.entity-cb').forEach(cb => {
+            entities.push({ span: cb.dataset.span, type: cb.dataset.type });
+        });
+
+        // 初始化高亮
+        function highlightContent() {
+            const pre = document.getElementById('content-preview');
+            let text = pre.textContent;
+
+            // 收集所有需要高亮的实体，按长度降序排列（避免短实体先替换导致长实体匹配不上）
+            const sortedEntities = [...entities].sort((a, b) => b.span.length - a.span.length);
+
+            // 先用占位符替换，避免嵌套替换问题
+            const placeholders = [];
+            sortedEntities.forEach((e, idx) => {
+                const cb = document.querySelector(`.entity-cb[data-span="${CSS.escape(e.span)}"][data-type="${CSS.escape(e.type)}"]`);
+                const checked = cb ? cb.checked : true;
+                const color = checked ? (TYPE_COLORS[e.type] || '#e6e6e6') : '#d9d9d9';
+                const cls = checked ? '' : ' deselected';
+                const placeholder = `\x00MARK${idx}\x00`;
+
+                // 转义 span 用于正则
+                const escaped = e.span.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+                const re = new RegExp(escaped, 'g');
+                const replacement = `<mark class="entity-highlight${cls}" style="background-color:${color}" data-span="${escapeHtml(e.span)}" data-type="${e.type}">${escapeHtml(e.span)}</mark>`;
+
+                placeholders.push({ placeholder, replacement, regex: re, span: e.span });
+            });
+
+            // 对文本做 HTML 转义
+            text = escapeHtml(text);
+
+            // 逐个替换（在转义后的文本上匹配转义后的 span）
+            sortedEntities.forEach((e, idx) => {
+                const escapedSpan = escapeHtml(e.span);
+                const cb = document.querySelector(`.entity-cb[data-span="${CSS.escape(e.span)}"][data-type="${CSS.escape(e.type)}"]`);
+                const checked = cb ? cb.checked : true;
+                const color = checked ? (TYPE_COLORS[e.type] || '#e6e6e6') : '#d9d9d9';
+                const cls = checked ? '' : ' deselected';
+                const mark = `<mark class="entity-highlight${cls}" style="background-color:${color}" data-span="${escapeHtml(e.span)}" data-type="${e.type}">${escapedSpan}</mark>`;
+                text = text.split(escapedSpan).join(mark);
+            });
+
+            pre.innerHTML = text;
+        }
+
+        function escapeHtml(str) {
+            const div = document.createElement('div');
+            div.textContent = str;
+            return div.innerHTML;
+        }
+
+        function onEntityToggle(cb) {
+            highlightContent();
+        }
+
+        function toggleAllEntities(checked) {
+            document.querySelectorAll('.entity-cb').forEach(cb => cb.checked = checked);
+            highlightContent();
+        }
+
+        function toggleByType(type) {
+            document.querySelectorAll('.entity-cb').forEach(cb => {
+                if (cb.dataset.type === type) {
+                    cb.checked = !cb.checked;
+                }
+            });
+            highlightContent();
+        }
+
+        // 页面加载后初始化高亮
+        highlightContent();
+    </script>
+</body>
+</html>

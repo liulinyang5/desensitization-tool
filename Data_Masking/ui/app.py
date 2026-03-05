@@ -2,7 +2,7 @@ import os
 import io
 import json
 import zipfile
-from flask import Flask, render_template, request, redirect, url_for, flash, send_file, jsonify
+from flask import Flask, render_template, request, redirect, url_for, flash, send_file, jsonify, session
 from werkzeug.utils import secure_filename
 from typing import Dict, List, Any, Optional
 
@@ -156,6 +156,126 @@ def upload_file():
         return redirect(url_for('result', filename=masked_filename))
     except Exception as e:
         flash(f'处理文档时出错: {str(e)}')
+        return redirect(url_for('index'))
+
+
+@app.route('/preview', methods=['POST'])
+def preview():
+    """Step 1: 检测实体并展示预览，供用户勾选需要脱敏的实体"""
+    # 解析实体类别
+    entity_types = _parse_entity_types(request.form)
+    _apply_entity_types(entity_types)
+
+    # 获取文本内容（直接输入或文件上传）
+    direct_text = request.form.get('direct_text', '').strip()
+    content = None
+    preview_filename = None
+
+    if direct_text:
+        content = direct_text
+        preview_filename = 'direct_input.md'
+        preview_path = os.path.join(UPLOAD_FOLDER, preview_filename)
+        with open(preview_path, 'w', encoding='utf-8') as f:
+            f.write(content)
+    else:
+        if 'file' not in request.files:
+            flash('没有选择文件或输入文本')
+            return redirect(url_for('index'))
+        file = request.files['file']
+        if file.filename == '':
+            flash('没有选择文件')
+            return redirect(url_for('index'))
+        if not allowed_file(file.filename):
+            flash(f'不支持的文件类型，请上传 {", ".join(ALLOWED_EXTENSIONS)} 格式的文件')
+            return redirect(url_for('index'))
+        preview_filename = _get_safe_filename(file.filename)
+        preview_path = os.path.join(UPLOAD_FOLDER, preview_filename)
+        file.save(preview_path)
+        with open(preview_path, 'r', encoding='utf-8') as f:
+            content = f.read()
+
+    try:
+        # 检测实体
+        entities = masker.detect_entities(content)
+
+        # 统计每个 (span, type) 的出现次数
+        from collections import Counter
+        span_counts = Counter()
+        for e in entities:
+            span_counts[(e['span'], e['type'])] += content.count(e['span'])
+
+        # 去重后的实体列表（用于展示）
+        unique_entities = []
+        seen = set()
+        for e in entities:
+            key = (e['span'], e['type'])
+            if key not in seen:
+                seen.add(key)
+                unique_entities.append({
+                    'span': e['span'],
+                    'type': e['type'],
+                    'count': span_counts[key],
+                    'prob': e.get('prob', 1.0),
+                })
+
+        # 存入 session
+        session['preview_filename'] = preview_filename
+        # 同时保存选中的实体类别以便 mask_selected 复用
+        session['preview_entity_types'] = entity_types
+
+        return render_template(
+            'preview.html',
+            content=content,
+            entities=unique_entities,
+            filename=preview_filename,
+            entity_types=ALL_ENTITY_TYPES,
+        )
+    except Exception as e:
+        flash(f'检测实体时出错: {str(e)}')
+        return redirect(url_for('index'))
+
+
+@app.route('/mask_selected', methods=['POST'])
+def mask_selected():
+    """Step 2: 根据用户勾选的实体执行选择性脱敏"""
+    preview_filename = session.get('preview_filename')
+    if not preview_filename:
+        flash('预览已过期，请重新上传')
+        return redirect(url_for('index'))
+
+    preview_path = os.path.join(UPLOAD_FOLDER, preview_filename)
+    if not os.path.exists(preview_path):
+        flash('原始文件不存在，请重新上传')
+        return redirect(url_for('index'))
+
+    with open(preview_path, 'r', encoding='utf-8') as f:
+        content = f.read()
+
+    # 恢复实体类别设置
+    entity_types = session.get('preview_entity_types')
+    _apply_entity_types(entity_types)
+
+    # 解析用户勾选的实体（格式: span||type）
+    selected_raw = request.form.getlist('selected_entities')
+    selected_entities = []
+    for item in selected_raw:
+        if '||' in item:
+            span, etype = item.split('||', 1)
+            selected_entities.append((span, etype))
+
+    try:
+        masked_text = masker.mask_text(content, selected_entities=selected_entities)
+
+        original_name = os.path.splitext(preview_filename)[0]
+        masked_filename = f'{original_name}_masked.md'
+        masked_path = os.path.join(OUTPUT_FOLDER, masked_filename)
+        with open(masked_path, 'w', encoding='utf-8') as f:
+            f.write(masked_text)
+
+        flash('文档脱敏成功')
+        return redirect(url_for('result', filename=masked_filename))
+    except Exception as e:
+        flash(f'脱敏处理时出错: {str(e)}')
         return redirect(url_for('index'))
 
 

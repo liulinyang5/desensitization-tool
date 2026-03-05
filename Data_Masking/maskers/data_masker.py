@@ -176,7 +176,41 @@ class DataMasker:
 
         return entities
     
-    def mask_text(self, text: str, save_mapping: bool = True, num_workers: int = 4, enable_parallel: bool = False) -> str:
+    def detect_entities(self, text: str, num_workers: int = 4, enable_parallel: bool = False) -> List[Dict[str, Any]]:
+        """检测文本中的所有实体（不执行脱敏）
+
+        参数:
+            text (str): 待检测的文本
+            num_workers (int): 并行处理的工作线程数
+            enable_parallel (bool): 是否启用并行处理
+
+        返回:
+            List[Dict[str, Any]]: 去重后的实体列表，每个实体包含 type, start, end, span, prob
+        """
+        # NER 识别
+        ner_result = recognize_entities(text, save_to_file=False, num_workers=num_workers if enable_parallel else 1)
+        entities = ner_result.get("output", [])
+
+        # 根据 enabled_entity_types 过滤 NER 实体
+        if self.enabled_entity_types is not None:
+            entities = [e for e in entities if e.get("type") in self.enabled_entity_types]
+
+        # 正则实体
+        regex_entities = self._find_regex_entities(text)
+
+        # 合并
+        all_entities = entities + regex_entities
+
+        # 按 (span, type) 去重，保留最高置信度
+        seen: Dict[Tuple[str, str], Dict[str, Any]] = {}
+        for e in all_entities:
+            key = (e["span"], e["type"])
+            if key not in seen or e.get("prob", 0) > seen[key].get("prob", 0):
+                seen[key] = e
+
+        return list(seen.values())
+
+    def mask_text(self, text: str, save_mapping: bool = True, num_workers: int = 4, enable_parallel: bool = False, selected_entities: Optional[List[Tuple[str, str]]] = None) -> str:
         """对文本进行脱敏处理
         
         参数:
@@ -184,7 +218,9 @@ class DataMasker:
             save_mapping (bool): 是否保存映射表，默认为True
             num_workers (int): 并行处理的工作线程数，默认为4
             enable_parallel (bool): 是否启用并行处理，默认为False
-        
+            selected_entities: 可选，指定需要脱敏的实体列表 [(span, type), ...]。
+                               为 None 时行为不变（全部脱敏），非 None 时只脱敏列表中的实体。
+
         返回:
             str: 脱敏后的文本
         """
@@ -201,7 +237,12 @@ class DataMasker:
 
         # 合并实体列表
         all_entities = entities + regex_entities
-        
+
+        # 如果指定了 selected_entities，只保留用户选择的实体
+        if selected_entities is not None:
+            selected_set = set(selected_entities)
+            all_entities = [e for e in all_entities if (e["span"], e["type"]) in selected_set]
+
         # 采用两阶段替换策略，避免位置偏移问题
         # 第一阶段：生成所有实体的脱敏替换文本和唯一标记
         entity_replacements = []
