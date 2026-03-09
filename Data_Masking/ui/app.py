@@ -2,6 +2,7 @@ import os
 import io
 import json
 import zipfile
+from collections import defaultdict
 from flask import Flask, render_template, request, redirect, url_for, flash, send_file, jsonify, session
 from werkzeug.utils import secure_filename
 from typing import Dict, List, Any, Optional
@@ -92,6 +93,65 @@ def _parse_entity_types(form):
 def _apply_entity_types(entity_types):
     """设置 masker 的 enabled_entity_types"""
     masker.set_enabled_entity_types(entity_types)
+
+
+def _group_entities(entities):
+    """将同类型中互为子串的实体分组（Union-Find）。
+
+    为每个实体添加 group_id 和 group_rep（组内最长实体文本），
+    返回按组排列的实体列表（每组内最长的排在最前）。
+    """
+    n = len(entities)
+    if n == 0:
+        return entities
+
+    # --- Union-Find ---
+    parent = list(range(n))
+
+    def find(x):
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    def union(a, b):
+        ra, rb = find(a), find(b)
+        if ra != rb:
+            parent[ra] = rb
+
+    # 按类型分桶
+    by_type = defaultdict(list)
+    for i, e in enumerate(entities):
+        by_type[e['type']].append(i)
+
+    # 同类型内，短串是长串的子串则合并
+    for _type_key, indices in by_type.items():
+        sorted_idx = sorted(indices, key=lambda i: len(entities[i]['span']))
+        for i in range(len(sorted_idx)):
+            for j in range(i + 1, len(sorted_idx)):
+                si, sj = sorted_idx[i], sorted_idx[j]
+                if entities[si]['span'] in entities[sj]['span']:
+                    union(si, sj)
+
+    # 收集每组的成员，选出最长 span 作为代表
+    groups = defaultdict(list)
+    for i in range(n):
+        groups[find(i)].append(i)
+
+    group_id_counter = 0
+    result = []
+    for members in groups.values():
+        rep_idx = max(members, key=lambda i: len(entities[i]['span']))
+        rep_span = entities[rep_idx]['span']
+        gid = group_id_counter
+        group_id_counter += 1
+        # 组内排序：最长的在前
+        for idx in sorted(members, key=lambda i: -len(entities[i]['span'])):
+            e = dict(entities[idx])
+            e['group_id'] = gid
+            e['group_rep'] = rep_span
+            result.append(e)
+    return result
 
 
 @app.route('/')
@@ -199,10 +259,10 @@ def preview():
 
     try:
         # 检测实体
+        from collections import Counter
         entities = masker.detect_entities(content)
 
         # 统计每个 (span, type) 的出现次数
-        from collections import Counter
         span_counts = Counter()
         for e in entities:
             span_counts[(e['span'], e['type'])] += content.count(e['span'])
@@ -221,10 +281,19 @@ def preview():
                     'prob': e.get('prob', 1.0),
                 })
 
+        # 对实体做子串分组
+        unique_entities = _group_entities(unique_entities)
+
+        # 构建分组映射存入 session，供 mask_selected 使用
+        # { "span||type" : "representative_span" }
+        entity_group_map = {}
+        for e in unique_entities:
+            entity_group_map[f"{e['span']}||{e['type']}"] = e['group_rep']
+
         # 存入 session
         session['preview_filename'] = preview_filename
-        # 同时保存选中的实体类别以便 mask_selected 复用
         session['preview_entity_types'] = entity_types
+        session['entity_group_map'] = entity_group_map
 
         return render_template(
             'preview.html',
@@ -266,8 +335,38 @@ def mask_selected():
             span, etype = item.split('||', 1)
             selected_entities.append((span, etype))
 
+    # 利用分组信息：选中组内任一实体 → 自动包含同组所有实体
+    entity_group_map_raw = session.get('entity_group_map', {})
+    # 反向构建：representative → [(span, type), ...]
+    rep_to_members = defaultdict(list)
+    entity_rep = {}  # (span, type) → representative_span
+    for key, rep in entity_group_map_raw.items():
+        if '||' in key:
+            span, etype = key.split('||', 1)
+            rep_to_members[(rep, etype)].append((span, etype))
+            entity_rep[(span, etype)] = rep
+
+    # 扩展 selected_entities：如果选中了组内任何一个，则加入该组全部成员
+    expanded = set(selected_entities)
+    for span, etype in list(selected_entities):
+        rep = entity_rep.get((span, etype), span)
+        for member in rep_to_members.get((rep, etype), []):
+            expanded.add(member)
+    selected_entities = list(expanded)
+
+    # 构建 entity_group_map 传给 masker：(span, type) → representative_span
+    group_map_for_masker = {}
+    for (span, etype) in selected_entities:
+        rep = entity_rep.get((span, etype))
+        if rep and rep != span:
+            group_map_for_masker[(span, etype)] = rep
+
     try:
-        masked_text = masker.mask_text(content, selected_entities=selected_entities)
+        masked_text = masker.mask_text(
+            content,
+            selected_entities=selected_entities,
+            entity_group_map=group_map_for_masker,
+        )
 
         original_name = os.path.splitext(preview_filename)[0]
         masked_filename = f'{original_name}_masked.md'

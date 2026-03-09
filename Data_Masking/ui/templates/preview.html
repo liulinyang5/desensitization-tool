@@ -107,16 +107,21 @@
                                 </thead>
                                 <tbody>
                                     {% for e in entities %}
-                                    <tr>
+                                    {% set is_rep = (e.span == e.group_rep) %}
+                                    <tr class="{{ '' if is_rep else 'table-light' }}">
                                         <td>
                                             <input class="form-check-input entity-cb"
                                                    type="checkbox" name="selected_entities"
                                                    value="{{ e.span }}||{{ e.type }}"
                                                    data-span="{{ e.span }}" data-type="{{ e.type }}"
+                                                   data-group-id="{{ e.group_id }}"
                                                    checked
                                                    onchange="onEntityToggle(this)">
                                         </td>
-                                        <td>{{ e.span }}</td>
+                                        <td>
+                                            {% if not is_rep %}<span class="text-muted ms-2">↳</span> {% endif %}
+                                            {{ e.span }}
+                                        </td>
                                         <td><span class="entity-badge entity-{{ e.type }}">{{ e.type }}</span></td>
                                         <td>{{ e.count }}</td>
                                     </tr>
@@ -202,6 +207,13 @@
         }
 
         function onEntityToggle(cb) {
+            // 联动同组实体
+            const groupId = cb.dataset.groupId;
+            if (groupId !== undefined) {
+                document.querySelectorAll(`.entity-cb[data-group-id="${groupId}"]`).forEach(other => {
+                    if (other !== cb) other.checked = cb.checked;
+                });
+            }
             highlightContent();
         }
 
