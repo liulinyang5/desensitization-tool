@@ -1,10 +1,10 @@
 modelscope
 addict
 oss2
-"setuptools<75"
+setuptools<75
 numpy
 packaging
-"datasets>=3.0,<4.0"
+datasets>=3.0,<4.0
 torch
 Pillow
 flask
@@ -12,6 +12,6 @@ werkzeug
 tqdm
 simplejson
 sortedcontainers
-"transformers<4.38"
+transformers<4.38
 
 -i https://mirrors.aliyun.com/pypi/simple

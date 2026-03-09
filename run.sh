@@ -51,10 +51,10 @@ if [ ! -f "${REQUIREMENTS}" ]; then
 modelscope
 addict
 oss2
-"setuptools<75"
+setuptools<75
 numpy
 packaging
-"datasets>=3.0,<4.0"
+datasets>=3.0,<4.0
 torch
 Pillow
 flask
@@ -70,7 +70,7 @@ MISSING_DEPS=0
 while IFS= read -r line || [[ -n "$line" ]]; do
     # 跳过空行和以-开头的行
     if [[ -n "$line" && ! "$line" =~ ^- ]]; then
-        package=$(echo "$line" | cut -d'[' -f1 | cut -d'=' -f1 | xargs)
+        package=$(echo "$line" | cut -d'[' -f1 | cut -d'<' -f1 | cut -d'>' -f1 | cut -d'=' -f1 | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
         if [[ -n "$package" ]]; then
             if ! pip show "$package" &> /dev/null; then
                 echo "[未安装] $package"
