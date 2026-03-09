@@ -103,6 +103,13 @@ class DataMasker:
         except Exception as e:
             print(f"保存脱敏映射表失败: {e}")
     
+    @staticmethod
+    def _normalize_mask_id(raw_match: str) -> str:
+        """将匹配到的 mask ID 归一化为 __...__ 格式（映射表键格式）"""
+        if raw_match.startswith('**'):
+            return '__' + raw_match[2:-2] + '__'
+        return raw_match
+
     def set_strategy(self, entity_type: str, strategy: MaskingStrategy):
         """为特定实体类型设置脱敏策略"""
         self.type_strategies[entity_type] = strategy
@@ -127,26 +134,31 @@ class DataMasker:
         """获取特定实体类型的脱敏策略"""
         return self.type_strategies.get(entity_type, self.default_strategy)
     
-    def _mask_entity(self, text: str, entity_type: str) -> str:
-        """对单个实体进行脱敏"""
-        # 检查实体是否已存在于映射表中，确保同一实体始终使用相同的掩码
-        entity_key = (text, entity_type)
+    def _mask_entity(self, text: str, entity_type: str, representative: str = None) -> str:
+        """对单个实体进行脱敏
+
+        参数:
+            text: 实体原始文本
+            entity_type: 实体类型
+            representative: 可选，所属分组的代表文本（最长变体）。
+                           若提供，则该实体与代表共享同一脱敏标识。
+        """
+        # 使用代表文本作为查找键，确保同组实体共享同一掩码
+        lookup_text = representative or text
+        entity_key = (lookup_text, entity_type)
+
         if entity_key in self.entity_to_mask:
             return self.entity_to_mask[entity_key]
-        
+
         strategy = self._get_strategy(entity_type)
-        masked_text = strategy.mask(text, entity_type) if isinstance(strategy, ContextAwareStrategy) else strategy.mask(text)
-        
-        # 生成唯一标识符作为脱敏后的文本，使用实体类型作为前缀
-        # 格式: __MASKED_{entity_type.lower()}_{uuid.uuid4().hex[:8]}__
-        # 这样可以在脱敏后的文本中保留实体类型信息，提高可读性
+        masked_text = strategy.mask(lookup_text, entity_type) if isinstance(strategy, ContextAwareStrategy) else strategy.mask(lookup_text)
+
         unique_id = f"__MASKED_{entity_type.lower()}_{uuid.uuid4().hex[:8]}__"
-        
-        # 保存映射关系
-        self.mapping[unique_id] = (text, entity_type)
-        # 保存实体到掩码的映射，确保同一实体始终使用相同的掩码
+
+        # 保存映射关系（映射到代表文本，还原时统一恢复为完整名称）
+        self.mapping[unique_id] = (lookup_text, entity_type)
         self.entity_to_mask[entity_key] = unique_id
-        
+
         return unique_id
     
     def _find_regex_entities(self, text: str) -> List[Dict[str, Any]]:
@@ -210,9 +222,9 @@ class DataMasker:
 
         return list(seen.values())
 
-    def mask_text(self, text: str, save_mapping: bool = True, num_workers: int = 4, enable_parallel: bool = False, selected_entities: Optional[List[Tuple[str, str]]] = None) -> str:
+    def mask_text(self, text: str, save_mapping: bool = True, num_workers: int = 4, enable_parallel: bool = False, selected_entities: Optional[List[Tuple[str, str]]] = None, entity_group_map: Optional[Dict[Tuple[str, str], str]] = None) -> str:
         """对文本进行脱敏处理
-        
+
         参数:
             text (str): 待脱敏的文本
             save_mapping (bool): 是否保存映射表，默认为True
@@ -220,6 +232,8 @@ class DataMasker:
             enable_parallel (bool): 是否启用并行处理，默认为False
             selected_entities: 可选，指定需要脱敏的实体列表 [(span, type), ...]。
                                为 None 时行为不变（全部脱敏），非 None 时只脱敏列表中的实体。
+            entity_group_map: 可选，实体分组映射 {(span, type): representative_span}。
+                             同组实体共享同一脱敏标识。
 
         返回:
             str: 脱敏后的文本
@@ -247,24 +261,32 @@ class DataMasker:
         # 第一阶段：生成所有实体的脱敏替换文本和唯一标记
         entity_replacements = []
         
+        # 查找实体的组代表文本
+        def _get_representative(entity):
+            if entity_group_map:
+                key = (entity["span"], entity["type"])
+                return entity_group_map.get(key)
+            return None
+
         # 如果实体数量较多且启用了并行处理，使用并行处理生成脱敏替换文本
         if len(all_entities) > 10 and enable_parallel:
             # 定义处理单个实体的函数
             def process_entity(entity):
                 entity_text = entity["span"]
                 entity_type = entity["type"]
-                
+                rep = _get_representative(entity)
+
                 # 对实体进行脱敏
-                masked_entity = self._mask_entity(entity_text, entity_type)
-                
+                masked_entity = self._mask_entity(entity_text, entity_type, representative=rep)
+
                 # 生成唯一标记，用于第一阶段替换
                 placeholder = f"__TEMP_PLACEHOLDER_{uuid.uuid4().hex}__"
-                
+
                 return (entity_text, placeholder, masked_entity)
-            
+
             # 并行处理所有实体
             print(f"处理实体: 共{len(all_entities)}个实体，使用{num_workers}个工作线程并行处理...")
-            
+
             with concurrent.futures.ThreadPoolExecutor(max_workers=num_workers) as executor:
                 # 使用tqdm显示进度
                 futures = [executor.submit(process_entity, entity) for entity in all_entities]
@@ -275,15 +297,19 @@ class DataMasker:
             for entity in all_entities:
                 entity_text = entity["span"]
                 entity_type = entity["type"]
-                
+                rep = _get_representative(entity)
+
                 # 对实体进行脱敏
-                masked_entity = self._mask_entity(entity_text, entity_type)
-                
+                masked_entity = self._mask_entity(entity_text, entity_type, representative=rep)
+
                 # 生成唯一标记，用于第一阶段替换
                 placeholder = f"__TEMP_PLACEHOLDER_{uuid.uuid4().hex}__"
-                
+
                 entity_replacements.append((entity_text, placeholder, masked_entity))
         
+        # 按实体文本长度降序排序，确保长实体优先替换，避免短实体破坏长实体
+        entity_replacements.sort(key=lambda x: -len(x[0]))
+
         # 第二阶段：执行替换
         # 先用唯一标记替换原文本中的实体，避免位置偏移
         masked_text = text
@@ -309,15 +335,16 @@ class DataMasker:
         返回:
             Dict[str, Tuple[str, str]]: 脱敏标记到原始文本和实体类型的映射
         """
-        # 查找所有脱敏标记 - 支持两种格式：旧格式 __MASKED_[hash]__ 和新格式 __MASKED_[type]_[hash]__
-        pattern = r'__MASKED_(?:[a-z]+_)?[0-9a-f]{8}__'
+        # 查找所有脱敏标记 - 支持 __...__ 和 **...** (LLM Markdown转换) 两种分隔符
+        pattern = r'(?:__|[*]{2})MASKED_(?:[a-z]+_)?[0-9a-f]{8}(?:__|[*]{2})'
         masked_ids = re.findall(pattern, masked_text)
-        
+
         # 创建结果字典
         result = {}
-        
+
         # 从映射表中查找对应的原始文本和实体类型
-        for masked_id in masked_ids:
+        for raw_match in masked_ids:
+            masked_id = self._normalize_mask_id(raw_match)
             if masked_id in self.mapping:
                 result[masked_id] = self.mapping[masked_id]
         
@@ -353,47 +380,49 @@ class DataMasker:
             # 使用策略类的unmask方法先处理一遍
             masked_text = strategy.unmask(masked_text)
         
-        # 查找所有脱敏标记 - 支持两种格式：旧格式 __MASKED_[hash]__ 和新格式 __MASKED_[type]_[hash]__
-        pattern = r'__MASKED_(?:[a-z]+_)?[0-9a-f]{8}__'
+        # 查找所有脱敏标记 - 支持 __...__ 和 **...** (LLM Markdown转换) 两种分隔符
+        pattern = r'(?:__|[*]{2})MASKED_(?:[a-z]+_)?[0-9a-f]{8}(?:__|[*]{2})'
         masked_ids = re.findall(pattern, masked_text)
-        
+
         # 如果没有脱敏标记，直接返回原文本
         if not masked_ids:
             return masked_text
-        
+
         # 如果脱敏标记数量较多且启用了并行处理，使用并行处理
         if len(masked_ids) > 10 and num_workers > 1 and enable_parallel:
             # 定义处理单个脱敏标记的函数
-            def process_masked_id(masked_id):
+            def process_masked_id(raw_match):
+                masked_id = self._normalize_mask_id(raw_match)
                 if masked_id in self.mapping:
                     original_text, _ = self.mapping[masked_id]
-                    return (masked_id, original_text)
-                return (masked_id, masked_id)
-            
+                    return (raw_match, original_text)
+                return (raw_match, raw_match)
+
             # 并行处理所有脱敏标记
             replacements = {}
             print(f"恢复脱敏文本: 共{len(masked_ids)}个脱敏标记，使用{num_workers}个工作线程并行处理...")
-            
+
             with concurrent.futures.ThreadPoolExecutor(max_workers=num_workers) as executor:
                 # 使用tqdm显示进度
                 futures = [executor.submit(process_masked_id, masked_id) for masked_id in masked_ids]
                 for future in tqdm.tqdm(concurrent.futures.as_completed(futures), total=len(futures), desc="恢复脱敏进度"):
-                    masked_id, original_text = future.result()
-                    replacements[masked_id] = original_text
-            
+                    raw_match, original_text = future.result()
+                    replacements[raw_match] = original_text
+
             # 替换所有脱敏标记
             unmasked_text = masked_text
-            for masked_id, original_text in replacements.items():
-                unmasked_text = unmasked_text.replace(masked_id, original_text)
+            for raw_match, original_text in replacements.items():
+                unmasked_text = unmasked_text.replace(raw_match, original_text)
         else:
             # 脱敏标记数量较少，直接顺序处理
             def replace_masked(match):
-                masked_id = match.group(0)
+                raw = match.group(0)
+                masked_id = self._normalize_mask_id(raw)
                 if masked_id in self.mapping:
                     original_text, _ = self.mapping[masked_id]
                     return original_text
-                return masked_id
-            
+                return raw
+
             # 使用正则表达式替换所有脱敏标记
             unmasked_text = re.sub(pattern, replace_masked, masked_text)
         
