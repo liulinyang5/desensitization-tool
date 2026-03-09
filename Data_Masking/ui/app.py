@@ -69,13 +69,16 @@ def allowed_file(filename):
 
 
 def _get_safe_filename(original_filename):
-    """从上传文件名生成安全文件名，保留扩展名"""
-    if '.' in original_filename:
-        parts = original_filename.rsplit('.', 1)
-        filename_base = parts[0] if parts[0] else "document"
-        extension = parts[1].lower()
-        return secure_filename(filename_base) + '.' + extension
-    return secure_filename(original_filename)
+    """从上传文件名生成安全文件名，保留中文等 Unicode 字符"""
+    import re
+    # 去除路径分隔符和危险字符，保留中文等 Unicode 字符
+    filename = os.path.basename(original_filename)
+    filename = filename.replace('\x00', '')
+    filename = re.sub(r'\.\.+', '.', filename)
+    filename = filename.strip('. ')
+    if not filename:
+        filename = 'document.md'
+    return filename
 
 
 def _parse_entity_types(form):
@@ -439,7 +442,7 @@ def result(filename):
 @app.route('/download/<filename>')
 def download_file(filename):
     """下载文件"""
-    filename = secure_filename(filename)
+    filename = _get_safe_filename(filename)
     file_path = os.path.join(OUTPUT_FOLDER, filename)
     if not os.path.isfile(file_path):
         flash('文件不存在')
