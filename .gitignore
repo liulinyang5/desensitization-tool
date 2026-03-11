@@ -9,3 +9,10 @@ v0.1.0归档2025.3.26.15.37.zip
 build/
 脱敏工具介绍.zip
 .vscode/settings.json
+# 忽略 Mac 系统文件
+.DS_Store
+**/.DS_Store
+
+# 忽略特定文件夹
+.claude/
+测试文件/
